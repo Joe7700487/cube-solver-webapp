@@ -6,22 +6,22 @@ const status = document.getElementById('status');
 const video = document.getElementById('video');
 const solverApiUrl = 'http://127.0.0.1:8081/api/solve';
 
-const colorPalette = ['W', 'Y', 'O', 'R', 'G', 'B'];
+const colorPalette = ['U', 'R', 'F', 'D', 'L', 'B'];
 const colorMap = {
-  W: '#f8fafc',
-  Y: '#facc15',
-  O: '#fb923c',
+  U: '#f8fafc',
+  D: '#facc15',
+  L: '#fb923c',
   R: '#ef4444',
-  G: '#22c55e',
+  F: '#22c55e',
   B: '#3b82f6'
 };
 
 const cubeFaces = {
-  U: Array(16).fill('W'),
+  U: Array(16).fill('U'),
   R: Array(16).fill('R'),
-  F: Array(16).fill('G'),
-  D: Array(16).fill('Y'),
-  L: Array(16).fill('O'),
+  F: Array(16).fill('F'),
+  D: Array(16).fill('D'),
+  L: Array(16).fill('L'),
   B: Array(16).fill('B')
 };
 
