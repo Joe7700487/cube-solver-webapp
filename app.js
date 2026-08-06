@@ -1,5 +1,4 @@
 const faceGrid = document.getElementById('faceGrid');
-const faceletInput = document.getElementById('faceletInput');
 const solverOutput = document.getElementById('solverOutput');
 const status = document.getElementById('status');
 const video = document.getElementById('video');
@@ -24,6 +23,92 @@ const colorMap = {
   B: '#3b82f6'
 };
 
+// ---------- MoveConverter (ported from MoveConverter.py) ----------
+const MOVE_RE = /^([RUFDLB])(w?)(2|'?)$/;
+
+function parseMove(move) {
+  const m = MOVE_RE.exec(move);
+  if (!m) throw new Error(`Invalid move: ${move}`);
+  const base = m[1];
+  const wide = !!m[2];
+  const suffix = m[3] || '';
+  return { base, wide, suffix };
+}
+
+function buildMove(base, wide, suffix) {
+  return base + (wide ? 'w' : '') + (suffix || '');
+}
+
+const SINGLE_MAPS = {
+  L: { U: 'B', B: 'D', D: 'F', F: 'U' },
+  F: { U: 'L', L: 'D', D: 'R', R: 'U' },
+  D: { F: 'L', L: 'B', B: 'R', R: 'F' },
+};
+
+const DOUBLE_MAPS = {
+  L: { U: 'D', D: 'U', F: 'B', B: 'F' },
+  F: { U: 'D', D: 'U', R: 'L', L: 'R' },
+  D: { F: 'B', B: 'F', R: 'L', L: 'R' },
+};
+
+const FINAL_CONVERSION = { L: '3Rw', D: '3Uw', F: '3Bw' };
+const WIDE_CONVERSION = { L: 'R', F: 'B', D: 'U' };
+
+function invertMap(map) {
+  const inv = {};
+  for (const k in map) inv[map[k]] = k;
+  return inv;
+}
+
+function applyMapping(base, mapping) {
+  return mapping[base] || base;
+}
+
+function processMoves(moveString) {
+  if (!moveString || !moveString.trim()) return '';
+  const moves = moveString.trim().split(/\s+/);
+  const parsed = moves.map((m) => parseMove(m));
+
+  for (let i = 0; i < parsed.length; i++) {
+    let { base, wide, suffix } = parsed[i];
+    if (!['L', 'F', 'D'].includes(base)) continue;
+
+    // Choose mapping
+    const mapping = (suffix === '2') ? DOUBLE_MAPS[base] : SINGLE_MAPS[base];
+    let mapToUse = mapping;
+    // Reverse mapping if '
+    if (suffix === "'") {
+      mapToUse = invertMap(mapping);
+    }
+
+    // Apply mapping to all following moves
+    for (let j = i + 1; j < parsed.length; j++) {
+      const p = parsed[j];
+      p.base = applyMapping(p.base, mapToUse);
+    }
+
+    // Convert wide L/F/D to R/B/U preserving suffix
+    if (wide) {
+      base = WIDE_CONVERSION[base];
+      parsed[i].base = base;
+      parsed[i].wide = true;
+      parsed[i].suffix = suffix;
+    }
+  }
+
+  // Build properly from parsed objects
+  const out = parsed.map((p) => {
+    if (FINAL_CONVERSION[p.base]) {
+      // FINAL_CONVERSION already includes the wide marker (like '3Rw'), but we must preserve any wide or suffix
+      return FINAL_CONVERSION[p.base] + (p.wide ? 'w' : '') + (p.suffix || '');
+    }
+    return buildMove(p.base, p.wide, p.suffix);
+  });
+
+  return out.join(' ');
+}
+// ---------- end MoveConverter ----------
+
 const cubeFaces = {
   U: Array(16).fill('U'),
   R: Array(16).fill('R'),
@@ -32,6 +117,11 @@ const cubeFaces = {
   L: Array(16).fill('L'),
   B: Array(16).fill('B')
 };
+
+function getFaceletString() {
+  const orderedFaces = ['U', 'R', 'F', 'D', 'L', 'B'];
+  return orderedFaces.map((face) => cubeFaces[face].join('')).join('');
+}
 
 let currentFace = 'U';
 
@@ -98,13 +188,13 @@ function renderFaceGrid() {
       isPainting = true;
       cubeFaces[currentFace][index] = currentPaint;
       renderFaceGrid();
-      updateFaceletString();
+      // facelet string is generated on demand now; no UI textarea
     });
     button.addEventListener('pointerenter', () => {
       if (!isPainting) return;
       cubeFaces[currentFace][index] = currentPaint;
       renderFaceGrid();
-      updateFaceletString();
+      // facelet string is generated on demand now; no UI textarea
     });
     faceGrid.appendChild(button);
   });
@@ -114,11 +204,7 @@ function renderFaceGrid() {
 // Stop painting when pointer released anywhere
 window.addEventListener('pointerup', () => { isPainting = false; });
 
-function updateFaceletString() {
-  const orderedFaces = ['U', 'R', 'F', 'D', 'L', 'B'];
-  const flat = orderedFaces.map((face) => cubeFaces[face].join('')).join('');
-  faceletInput.value = flat;
-}
+// Facelet string is produced with `getFaceletString()` when needed.
 
 // `faceSelect` was replaced by the cube net UI; no-op placeholder kept for compatibility.
 
@@ -270,7 +356,7 @@ function captureFace() {
 
 async function solveCube() {
   const payload = {
-    facelets: faceletInput.value.trim(),
+    facelets: getFaceletString(),
     source: 'cube-solver-webapp'
   };
 
@@ -290,7 +376,21 @@ async function solveCube() {
       return;
     }
 
-    solverOutput.textContent = result.solution || 'No solution returned.';
+    const sol = (result.solution || '').trim();
+    if (!sol) {
+      solverOutput.textContent = 'No solution returned.';
+      return;
+    }
+
+    // Run the MoveConverter on the returned solution and display both
+    let converted = '';
+    try {
+      converted = processMoves(sol);
+    } catch (e) {
+      converted = `Conversion error: ${e.message}`;
+    }
+
+    solverOutput.textContent = `Original: ${sol}\nConverted: ${converted}`;
   } catch (error) {
     solverOutput.textContent = `Request failed: ${error.message}`;
   }
@@ -314,6 +414,6 @@ if ('serial' in navigator) {
 }
 
 renderFaceGrid();
-updateFaceletString();
+// facelet textarea removed; facelet string computed on demand via getFaceletString()
 updateSerialUi(false);
 renderPalette();
