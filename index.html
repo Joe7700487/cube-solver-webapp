@@ -20,6 +20,21 @@
           <button id="solveButton">Solve cube</button>
         </div>
 
+        <div class="serial-card">
+          <div class="serial-header">
+            <h2>ESP32 Serial</h2>
+            <button id="connectSerial">Connect ESP32</button>
+          </div>
+          <p class="hint">
+            Connect to the ESP32 and send move commands like <code>R</code>, <code>U'</code>, or <code>Rw</code> one line at a time.
+          </p>
+          <div class="serial-row">
+            <input id="serialCommand" type="text" placeholder="Type a move or command" />
+            <button id="sendSerial" disabled>Send</button>
+          </div>
+          <pre id="serialLog" class="serial-log">Serial disconnected.</pre>
+        </div>
+
         <div class="camera-card">
           <video id="video" autoplay playsinline muted></video>
           <canvas id="captureCanvas" hidden></canvas>
@@ -30,17 +45,21 @@
       <section class="panel panel-secondary">
         <h2>Face editor</h2>
 
-        <label for="faceSelect">Current face</label>
-        <select id="faceSelect">
-          <option value="U">U</option>
-          <option value="R">R</option>
-          <option value="F">F</option>
-          <option value="D">D</option>
-          <option value="L">L</option>
-          <option value="B">B</option>
-        </select>
+        <label>Current face</label>
+        <div id="cubeNet" class="cube-net" aria-label="Unfolded cube net">
+          <div id="face-U" class="mini-face" data-face="U" title="Up face"></div>
+          <div id="face-L" class="mini-face" data-face="L" title="Left face"></div>
+          <div id="face-F" class="mini-face" data-face="F" title="Front face"></div>
+          <div id="face-R" class="mini-face" data-face="R" title="Right face"></div>
+          <div id="face-B" class="mini-face" data-face="B" title="Back face"></div>
+          <div id="face-D" class="mini-face" data-face="D" title="Down face"></div>
+        </div>
 
         <div id="faceGrid" class="face-grid"></div>
+
+        <div id="paintPalette" class="paint-palette" aria-label="Color palette">
+          <!-- Palette buttons injected by JS -->
+        </div>
 
         <h3>Facelet string</h3>
         <textarea id="faceletInput" rows="6" spellcheck="false"></textarea>
