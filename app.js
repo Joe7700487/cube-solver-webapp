@@ -2,11 +2,13 @@ const faceGrid = document.getElementById('faceGrid');
 const solverOutput = document.getElementById('solverOutput');
 const status = document.getElementById('status');
 const video = document.getElementById('video');
+const videoOverlay = document.getElementById('videoOverlay');
 const solverApiUrl = 'http://127.0.0.1:8081/api/solve';
 const connectSerialButton = document.getElementById('connectSerial');
 const sendSerialButton = document.getElementById('sendSerial');
 const serialCommandInput = document.getElementById('serialCommand');
 const serialLog = document.getElementById('serialLog');
+const calibrateButton = document.getElementById('calibrateButton');
 
 let serialPort = null;
 let serialWriter = null;
@@ -340,6 +342,18 @@ async function startCamera() {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
     video.srcObject = stream;
     setStatus('Camera ready.');
+
+    // Start overlay rendering loop when video plays
+    video.addEventListener('play', () => {
+      function loop() {
+        if (video.paused || video.ended) return;
+        drawOverlay();
+        requestAnimationFrame(loop);
+      }
+      requestAnimationFrame(loop);
+    });
+    // ensure one draw immediately
+    drawOverlay();
   } catch (error) {
     setStatus(`Camera error: ${error.message}`);
   }
@@ -350,9 +364,251 @@ function captureFace() {
   const context = canvas.getContext('2d');
   canvas.width = video.videoWidth || 320;
   canvas.height = video.videoHeight || 240;
+  // Draw the frame unmirrored into the capture canvas (we keep the preview mirrored)
   context.drawImage(video, 0, 0, canvas.width, canvas.height);
-  setStatus(`Captured a frame for ${currentFace}.`);
+
+  try {
+    detectColorsFromCanvas(canvas, currentFace);
+    // Unmirror the detected face so the unfolded cube shows the correct left-right orientation
+    if (cubeFaces[currentFace] && cubeFaces[currentFace].length === 16) {
+      cubeFaces[currentFace] = unmirrorFaceArray(cubeFaces[currentFace]);
+    }
+    renderFaceGrid();
+    setStatus(`Auto-detected colors for ${currentFace}.`);
+  } catch (err) {
+    setStatus(`Capture error: ${err.message}`);
+  }
 }
+
+function unmirrorFaceArray(arr) {
+  // arr is length 16 row-major; reverse each row to unmirror horizontally
+  const out = new Array(16);
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 4; c++) {
+      out[r * 4 + c] = arr[r * 4 + (3 - c)];
+    }
+  }
+  return out;
+}
+
+function drawOverlay() {
+  if (!videoOverlay || !video) return;
+  const canvas = videoOverlay;
+  const ctx = canvas.getContext('2d');
+  const ratio = window.devicePixelRatio || 1;
+  const w = Math.max(2, Math.round(video.clientWidth));
+  const h = Math.max(2, Math.round(video.clientHeight));
+  if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
+    canvas.width = Math.round(w * ratio);
+    canvas.height = Math.round(h * ratio);
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  } else {
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  }
+
+  // clear
+  ctx.clearRect(0, 0, w, h);
+
+  // compute centered square and grid
+  const size = Math.min(w, h) * 0.65;
+  const startX = (w - size) / 2;
+  const startY = (h - size) / 2;
+
+  // shaded outside
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.fillRect(0, 0, w, h);
+  ctx.clearRect(startX, startY, size, size);
+
+  // border
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(startX + 0.5, startY + 0.5, size - 1, size - 1);
+
+  // grid lines (4x4)
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  ctx.lineWidth = 1;
+  const cell = size / 4;
+  for (let i = 1; i < 4; i++) {
+    const x = startX + i * cell;
+    ctx.beginPath(); ctx.moveTo(x + 0.5, startY); ctx.lineTo(x + 0.5, startY + size); ctx.stroke();
+    const y = startY + i * cell;
+    ctx.beginPath(); ctx.moveTo(startX, y + 0.5); ctx.lineTo(startX + size, y + 0.5); ctx.stroke();
+  }
+
+  // center dot
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.beginPath(); ctx.arc(w / 2, h / 2, 3, 0, Math.PI * 2); ctx.fill();
+}
+
+// --- Automatic color detection helpers ---
+function hexToRgb(hex) {
+  const h = hex.replace('#', '');
+  return {
+    r: parseInt(h.substring(0, 2), 16),
+    g: parseInt(h.substring(2, 4), 16),
+    b: parseInt(h.substring(4, 6), 16)
+  };
+}
+
+function colorDistance(a, b) {
+  const dr = a.r - b.r;
+  const dg = a.g - b.g;
+  const db = a.b - b.b;
+  return Math.sqrt(dr * dr + dg * dg + db * db);
+}
+
+function nearestPaletteKey(rgb) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const key of Object.keys(colorMap)) {
+    const paletteRgb = hexToRgb(colorMap[key]);
+    const d = colorDistance(rgb, paletteRgb);
+    if (d < bestDist) {
+      bestDist = d;
+      best = key;
+    }
+  }
+  return best;
+}
+
+function detectColorsFromCanvas(canvas, face) {
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+  const size = Math.min(w, h) * 0.65; // region to inspect (centered square)
+  const startX = Math.round((w - size) / 2);
+  const startY = Math.round((h - size) / 2);
+  const cell = size / 4;
+  const detected = [];
+
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 4; col++) {
+      // capture canvas is unmirrored; the preview/overlay is mirrored, so flip columns
+      const sx = Math.round(startX + (3 - col) * cell);
+      const sy = Math.round(startY + row * cell);
+      const sw = Math.max(1, Math.round(cell));
+      const sh = Math.max(1, Math.round(cell));
+      const data = ctx.getImageData(sx, sy, sw, sh).data;
+      let r = 0, g = 0, b = 0, count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        r += data[i];
+        g += data[i + 1];
+        b += data[i + 2];
+        count++;
+      }
+      if (count === 0) throw new Error('No image data available for detection.');
+      const avg = { r: Math.round(r / count), g: Math.round(g / count), b: Math.round(b / count) };
+      const key = nearestPaletteKey(avg) || 'U';
+      detected.push(key);
+    }
+  }
+
+  if (detected.length !== 16) throw new Error('Detection failed');
+  cubeFaces[face] = detected;
+}
+// --- end detection helpers ---
+
+// --- Color calibration flow ---
+let calibrating = false;
+function rgbToHex(rgb) {
+  const toHex = (v) => v.toString(16).padStart(2, '0');
+  return `#${toHex(rgb.r)}${toHex(rgb.g)}${toHex(rgb.b)}`;
+}
+
+async function startCalibration() {
+  if (!videoOverlay) {
+    setStatus('Calibration not available (no overlay).');
+    return;
+  }
+  calibrating = true;
+  const facesOrder = ['U','R','F','D','L','B'];
+  let idx = 0;
+
+  if (videoOverlay) {
+    videoOverlay.style.pointerEvents = 'auto';
+    videoOverlay.style.cursor = 'crosshair';
+  }
+
+  setStatus(`Calibration: click the color for face ${facesOrder[idx]} (1/${facesOrder.length}).`);
+
+  const canvas = document.getElementById('captureCanvas');
+
+  const onClick = async (ev) => {
+    if (!calibrating) return;
+    // draw the current video frame unmirrored into the capture canvas
+    const ctx = canvas.getContext('2d');
+    canvas.width = video.videoWidth || 320;
+    canvas.height = video.videoHeight || 240;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    const rect = videoOverlay.getBoundingClientRect();
+    const cssX = ev.clientX - rect.left;
+    const cssY = ev.clientY - rect.top;
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    // overlay and preview are mirrored; map click X to unmirrored canvas X
+    const x = Math.round((rect.width - cssX) * scaleX);
+    const y = Math.round(cssY * scaleY);
+
+    const sampleSize = 8;
+    const sx = Math.max(0, x - Math.floor(sampleSize / 2));
+    const sy = Math.max(0, y - Math.floor(sampleSize / 2));
+    const sw = Math.min(sampleSize, canvas.width - sx);
+    const sh = Math.min(sampleSize, canvas.height - sy);
+    try {
+      const data = ctx.getImageData(sx, sy, sw, sh).data;
+      let r = 0, g = 0, b = 0, count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        r += data[i]; g += data[i + 1]; b += data[i + 2]; count++;
+      }
+      if (count === 0) throw new Error('No sample data');
+      const avg = { r: Math.round(r / count), g: Math.round(g / count), b: Math.round(b / count) };
+      const hex = rgbToHex(avg);
+      const face = facesOrder[idx];
+      colorMap[face] = hex;
+      renderPalette();
+      renderFaceGrid();
+      idx++;
+      if (idx >= facesOrder.length) {
+        setStatus(`Calibrated ${face} => ${hex}. All faces calibrated.`);
+        stopCalibration();
+      } else {
+        setStatus(`Calibrated ${face} => ${hex}. Click color for ${facesOrder[idx]} (${idx + 1}/${facesOrder.length}).`);
+      }
+    } catch (err) {
+      setStatus(`Sampling error: ${err.message}`);
+    }
+  };
+
+  videoOverlay.addEventListener('click', onClick);
+
+  // store cancel function on overlay for stopCalibration to remove
+  videoOverlay._calOnClick = onClick;
+}
+
+function stopCalibration() {
+  calibrating = false;
+  if (videoOverlay && videoOverlay._calOnClick) {
+    videoOverlay.removeEventListener('click', videoOverlay._calOnClick);
+    delete videoOverlay._calOnClick;
+  }
+  if (videoOverlay) {
+    videoOverlay.style.pointerEvents = 'none';
+    videoOverlay.style.cursor = 'default';
+  }
+  setStatus('Calibration complete.');
+}
+
+calibrateButton.addEventListener('click', () => {
+  if (calibrating) {
+    stopCalibration();
+  } else {
+    startCalibration();
+  }
+});
+// --- end calibration flow ---
 
 async function solveCube() {
   const payload = {
@@ -360,7 +616,19 @@ async function solveCube() {
     source: 'cube-solver-webapp'
   };
 
+  // Basic client-side validation
+  const facelets = (payload.facelets || '').trim();
+  if (!facelets) {
+    solverOutput.textContent = 'Facelet string is empty. Build the cube first.';
+    return;
+  }
+  if (facelets.length !== 96) {
+    solverOutput.textContent = `Facelet string length is ${facelets.length} (expected 96).`;
+    return;
+  }
+
   solverOutput.textContent = `Sending request to ${solverApiUrl}...`;
+  console.log('Solver payload:', payload);
 
   try {
     const response = await fetch(solverApiUrl, {
@@ -370,9 +638,18 @@ async function solveCube() {
       mode: 'cors'
     });
 
-    const result = await response.json();
+    let result = null;
+    let bodyText = null;
+    try {
+      result = await response.json();
+    } catch (e) {
+      bodyText = await response.text();
+    }
+
     if (!response.ok) {
-      solverOutput.textContent = result.error || `Request failed with status ${response.status}.`;
+      const errMsg = result && result.error ? result.error : bodyText || `Request failed with status ${response.status}.`;
+      solverOutput.textContent = errMsg;
+      console.error('Solver error response:', response.status, bodyText, result);
       return;
     }
 

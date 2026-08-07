@@ -17,6 +17,7 @@
         <div class="controls">
           <button id="startCamera">Start camera</button>
           <button id="captureFace">Capture current face</button>
+          <button id="calibrateButton">Calibrate colors</button>
           <button id="solveButton">Solve cube</button>
         </div>
 
@@ -36,7 +37,10 @@
         </div>
 
         <div class="camera-card">
-          <video id="video" autoplay playsinline muted></video>
+          <div class="video-wrapper">
+            <video id="video" autoplay playsinline muted></video>
+            <canvas id="videoOverlay" class="video-overlay" aria-hidden="true"></canvas>
+          </div>
           <canvas id="captureCanvas" hidden></canvas>
           <div id="status" class="status">Camera is off.</div>
         </div>
